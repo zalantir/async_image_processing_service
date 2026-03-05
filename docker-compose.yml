@@ -1,0 +1,92 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: image-blur-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  flask_app:
+    build: .
+    container_name: image-blur-app
+    ports:
+      - "5000:5000"
+    environment:
+      - PYTHONPATH=/app
+      - FLASK_APP=app:app
+      - FLASK_ENV=development
+      - FLASK_APP=app.py
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER=redis://redis:6379/0
+      - CELERY_BACKEND=redis://redis:6379/0
+    volumes:
+      - .:/app
+      - ./images:/app/images
+      - ./blur_images:/app/blur_images
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    command: flask run --host=0.0.0.0 --port=5000
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:5000/health" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  celery_worker:
+    build: .
+    container_name: image-blur-worker
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER=redis://redis:6379/0
+      - CELERY_BACKEND=redis://redis:6379/0
+    volumes:
+      - .:/app
+      - ./images:/app/images
+      - ./blur_images:/app/blur_images
+    depends_on:
+      - redis
+    env_file:
+      - .env
+    command: celery -A tasks worker -l info
+
+  celery_beat:
+    build: .
+    container_name: image-blur-beat
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER=redis://redis:6379/0
+      - CELERY_BACKEND=redis://redis:6379/0
+    volumes:
+      - .:/app
+    depends_on:
+      - redis
+    env_file:
+      - .env
+    command: celery -A tasks beat -l info
+
+  flower:
+    build: .
+    container_name: image-blur-flower
+    ports:
+      - "5555:5555"
+    environment:
+      - CELERY_BROKER=redis://redis:6379/0
+      - CELERY_BACKEND=redis://redis:6379/0
+    depends_on:
+      - redis
+    env_file:
+      - .env
+    command: celery -A tasks flower
+
+volumes:
+  redis_data:
